@@ -210,6 +210,7 @@ header{width:100%;max-width:1080px;margin:0 auto}
   <div class="bar">
     <label class="field"><input id="name" type="text" autocomplete="off" aria-label="Имя файла"><span class="ext">.pdf</span></label>
     <button class="main" id="go"></button>
+    <button class="pill" id="dl" hidden>Просто скачать файл</button>
   </div>
 </section>
 
@@ -311,7 +312,7 @@ function cleanName(s){return (String(s||'').replace(/\.pdf$/i,'').replace(/[\\\/
 function saveLocal(blob,name){
   var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;
   document.body.appendChild(a);a.click();
-  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},4000);
+  setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},60000);
 }
 function post(url,body,onp,type,headers){
   return new Promise(function(res,rej){
@@ -354,7 +355,7 @@ function resetEdit(){
   pages=[];pmap=new Map();marked.clear();hist=[];TOTAL=0;updHist();
 }
 function clearFile(stash){
-  clearInterval(upT);
+  clearInterval(upT);shareP=null;
   var f=file;
   if(f){
     if(f.rd&&f.state==='up'){try{f.rd.abort()}catch(e){}}
@@ -486,20 +487,38 @@ function buildPdf(){
     });
   }).then(function(u8){return new Blob([u8],{type:'application/pdf'})});
 }
+/* ---------- сохранение: на телефоне — «Поделиться», на компьютере — скачивание ---------- */
+var shareP=null;
+var touchy=/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+function mkFile(blob,name){try{return new File([blob],name,{type:'application/pdf'})}catch(e){return null}}
+function canShareFile(blob,name){
+  var fl=mkFile(blob,name);
+  try{return !!(touchy&&fl&&navigator.share&&navigator.canShare&&navigator.canShare({files:[fl]}))}catch(e){return false}
+}
+function sigNow(){return pages.map(function(p){return p.id}).join()+'|'+Array.from(marked).join()}
+function finish(f,name,how,size){
+  sending=false;sendTxt='';shareP=null;$('#dl').hidden=true;haptic('success');
+  if(file!==f){updHist();return}
+  f.state='sent';f.how=how;f.p=100;f.name=name;f.opened=false;
+  hist=[];updHist();setScreen('upload');upd();
+  setTimeout(function(){if(file===f&&f.state==='sent'){resetEdit();if(f.doc){try{f.doc.destroy()}catch(e){}f.doc=null}}},700);
+  toast((how==='share'?'Готово: ':how==='chat'?'Отправлено в чат: ':'Скачано: ')+name+(size?' · '+fmt(size/1048576):''));
+}
 function deliver(getBlob,name){
   if(sending||!file)return;
   var f=file;sending=true;updHist();
   say('Готовлю файл…');
   getBlob().then(function(blob){
-    say('Скачиваю…');
-    return sendBlob(blob,name,function(p){say('Отправляю… '+Math.round(p*100)+'%')});
-  }).then(function(how){
-    sending=false;sendTxt='';haptic('success');
-    if(file!==f)return;
-    f.state='sent';f.how=how;f.p=100;f.name=name;f.opened=false;
-    hist=[];updHist();setScreen('upload');upd();
-    setTimeout(function(){if(file===f&&f.state==='sent'){resetEdit();if(f.doc){try{f.doc.destroy()}catch(e){}f.doc=null}}},700);
-    toast('Скачано: '+name);
+    /* телефон: даём системное меню «Поделиться» — нужен свежий тап, поэтому ждём кнопку */
+    if(!(tg&&tg.initData)&&canShareFile(blob,name)){
+      shareP={f:f,blob:blob,name:name,sig:sigNow()};
+      sending=false;sendTxt='';updHist();
+      if(app.dataset.s==='pick')updateUI();else upd();
+      toast('Файл готов — нажми «Поделиться»');
+      return 'wait';
+    }
+    say('Сохраняю…');
+    return sendBlob(blob,name,function(p){say('Отправляю… '+Math.round(p*100)+'%')}).then(function(how){finish(f,name,how,blob.size)});
   }).catch(function(err){
     sending=false;sendTxt='';
     if(app.dataset.s==='pick')updateUI();
@@ -507,6 +526,15 @@ function deliver(getBlob,name){
     toast(err&&err.big?'Файл '+fmt(err.mb)+' — больше лимита отправки ('+fmt(MAXB/1048576)+'). Удали ещё страницы':'Не получилось сохранить файл. Попробуй ещё раз');
   });
 }
+function doShare(){
+  var s=shareP;if(!s||sending)return;
+  var fl=mkFile(s.blob,s.name);
+  navigator.share({files:[fl],title:s.name}).then(function(){finish(s.f,s.name,'share',s.blob.size)},function(e){
+    if(e&&e.name==='AbortError')return;            /* человек закрыл меню — остаёмся на экране */
+    saveLocal(s.blob,s.name);finish(s.f,s.name,'local',s.blob.size);
+  });
+}
+$('#dl').onclick=function(){var s=shareP;if(!s||sending)return;saveLocal(s.blob,s.name);finish(s.f,s.name,'local',s.blob.size)};
 main.addEventListener('click',function(){
   var k=main.dataset.k;
   if(k==='pick')openPicker();
@@ -651,7 +679,10 @@ function updateUI(){
   var m=marked.size,n=pages.length,del=tool==='del';
   $('#count').textContent=m?'Выбрано '+m+' из '+n:'Страниц: '+n;
   $('#selAll').textContent=(m===n&&n)?'Снять':'Все';
-  if(sending)setGo(sendTxt||'Отправляю…',true,'');
+  if(shareP&&shareP.sig!==sigNow())shareP=null;
+  $('#dl').hidden=!shareP;
+  if(shareP)setGo('Поделиться / сохранить',false,'share');
+  else if(sending)setGo(sendTxt||'Отправляю…',true,'');
   else if(m===0){
     if(n<TOTAL)setGo('Скачать PDF',false,'send');
     else setGo('Отметь страницы',true,'');
@@ -809,8 +840,9 @@ go.addEventListener('click',function(){
   if(k==='del')removeIds(pages.filter(function(p){return marked.has(p.id)}).map(function(p){return p.id}));
   else if(k==='keep')removeIds(pages.filter(function(p){return !marked.has(p.id)}).map(function(p){return p.id}));
   else if(k==='send')deliver(buildPdf,cleanName(nameEl.value)+'.pdf');
+  else if(k==='share')doShare();
 });
-nameEl.addEventListener('input',function(){nameTouched=true});
+nameEl.addEventListener('input',function(){nameTouched=true;if(shareP){shareP=null;updateUI()}});
 function goBack(){
   if(sending)return;
   if(vw.classList.contains('open')){closeViewer();return}
