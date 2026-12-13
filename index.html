@@ -501,6 +501,7 @@ function finish(f,name,how,size){
   if(file!==f){updHist();return}
   f.state='sent';f.how=how;f.p=100;f.name=name;f.opened=false;
   hist=[];updHist();setScreen('upload');upd();
+  if(history.state&&history.state.s==='pick')history.back();
   setTimeout(function(){if(file===f&&f.state==='sent'){resetEdit();if(f.doc){try{f.doc.destroy()}catch(e){}f.doc=null}}},700);
   toast((how==='share'?'Готово: ':how==='chat'?'Отправлено в чат: ':'Скачано: ')+name+(size?' · '+fmt(size/1048576):''));
 }
@@ -647,6 +648,7 @@ function showPicker(fresh){
   $('#range').hidden=true;$('#byNum').classList.remove('on');
   if(fresh)wrap.scrollTop=0;
   render();setScreen('pick');upd();updHist();
+  if(!(history.state&&history.state.s==='pick'))history.pushState({s:'pick'},'');
 }
 function makeCard(p){
   var el=document.createElement('div');el.className='card';el.dataset.id=p.id;el.tabIndex=0;el.setAttribute('role','button');el.setAttribute('aria-label','Страница '+p.n);
@@ -795,7 +797,7 @@ function removeIds(ids){
   if(vis.length){holdUntil=performance.now()+1000+vis.length*45;setTimeout(pump,1100+vis.length*45)}
   haptic('medium');
   Promise.all(anims).then(function(){
-    flip(function(){pages=pages.filter(function(p){return !idset.has(p.id)});idset.forEach(function(id){marked.delete(id)})});
+    flip(function(){pages=pages.filter(function(p){return !idset.has(p.id)});marked.clear()});
     ids.forEach(function(id){var el=els.get(id);if(el)release(el);els.delete(id)});
     hist.push(rec);locked=false;updHist();popRestore();
     toast('Убрано '+rec.length+' стр.',undo);
@@ -846,8 +848,16 @@ nameEl.addEventListener('input',function(){nameTouched=true;if(shareP){shareP=nu
 function goBack(){
   if(sending)return;
   if(vw.classList.contains('open')){closeViewer();return}
-  if(app.dataset.s==='pick'){setScreen('upload');upd()}
+  if(app.dataset.s==='pick'){
+    if(history.state&&history.state.s==='pick')history.back();
+    else{setScreen('upload');upd()}
+  }
 }
+addEventListener('popstate',function(){
+  var st=history.state&&history.state.s;
+  if(vw.classList.contains('open')&&st!=='view')closeViewerDom();
+  if(app.dataset.s==='pick'&&st!=='pick'&&st!=='view'){setScreen('upload');upd()}
+});
 $('#back').addEventListener('click',goBack);
 document.addEventListener('keydown',function(e){
   if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&(e.key==='z'||e.key==='я')&&app.dataset.s==='pick'&&e.target.tagName!=='INPUT'){e.preventDefault();undo()}
@@ -858,8 +868,10 @@ var V={i:0,z:1,tok:0,x:null},vw=$('#viewer'),vs=$('#vscroll');
 function openViewer(id){
   V.i=Math.max(0,pages.findIndex(function(p){return p.id===id}));V.z=1;
   vw.inert=false;vw.setAttribute('aria-hidden','false');vw.classList.add('open');showV();
+  history.pushState({s:'view'},'');
 }
-function closeViewer(){vw.classList.remove('open');vw.inert=true;vw.setAttribute('aria-hidden','true');V.tok++;cancelV();clearTimeout(V.zt);setTimeout(function(){if(!vw.classList.contains('open')){var c=vs.firstChild;if(c){c.width=c.height=0;vs.replaceChildren()}}},450)}
+function closeViewer(){if(history.state&&history.state.s==='view')history.back();else closeViewerDom()}
+function closeViewerDom(){vw.classList.remove('open');vw.inert=true;vw.setAttribute('aria-hidden','true');V.tok++;cancelV();clearTimeout(V.zt);setTimeout(function(){if(!vw.classList.contains('open')){var c=vs.firstChild;if(c){c.width=c.height=0;vs.replaceChildren()}}},450)}
 function updVsel(){
   var p=pages[V.i];if(!p)return;
   var on=marked.has(p.id),b=$('#vsel');
